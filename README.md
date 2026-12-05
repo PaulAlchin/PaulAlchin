@@ -1,12 +1,12 @@
 # Paul Alchin
 
-I build with Grok: multi-agent research desks, publishing pipelines, training tools, and a fleet of specialised Grok Bots that run as a team on Mac minis with local models. This profile is a short showcase for [Grok for Builders](https://grok.com/builders). Private repos are available to reviewers on request.
+I build with Grok: multi-agent research desks, publishing pipelines, training tools, and a fleet of specialised Grok Bots that run as a team on Mac minis with local models. The trading desk is anchored on a **custom sentiment model I trained myself** (not an off-the-shelf API). This profile is a short showcase for [Grok for Builders](https://grok.com/builders). Private repos are available to reviewers on request.
 
 ## Projects at a glance
 
 | Project | What it does | Stack | Link |
 | --- | --- | --- | --- |
-| Stock_trading_app_rev3 | Trading-desk research pipeline: weekly multi-agent market analysis into reviewable order sheets; Grok Build agents run experiments on branches | Python, R, local LLMs | Private — available to reviewers on request |
+| Stock_trading_app_rev3 | Trading-desk research pipeline built around my own multi-timeframe sentiment model, then weekly multi-agent analysis into reviewable order sheets | Python, R, local LLMs | Private — available to reviewers on request |
 | Colour overlay ePUB (repo: Irlen_ePUB) | Colour-overlay ePUB pipeline for BamBee editions that may help readers with Irlen Syndrome, dyslexia or visual stress; plus a LangChain BISAC categoriser on a local LM Studio model | R, Python, LangChain | Private — available to reviewers on request |
 | Dust-cover | Next.js app that turns book specs and a style prompt into print-ready dust jacket artwork | TypeScript, Next.js | Private — available to reviewers on request |
 | fortisplanner | Modular strength-training planner with athlete profiles, annual periodisation and a web calendar | Python, FastAPI | Private — available to reviewers on request |
@@ -23,22 +23,67 @@ I build with Grok: multi-agent research desks, publishing pipelines, training to
 
 ## Stock_trading_app_rev3
 
-**Problem.** Weekly market research used to mean a cold start every Friday: refresh sentiment, re-run agents, and assemble something reviewable by hand. The desk package turns that into a repeatable pipeline that files briefs under ISO-week folders.
+**Problem.** Weekly market research used to mean a cold start every Friday: refresh sentiment, re-run agents, and assemble something reviewable by hand. The desk package turns that into a repeatable pipeline that files briefs under ISO-week folders — driven by a sentiment model I trained myself, not a rented API score.
 
 **Key features**
 
+- **Custom sentiment model (R5)** — my own Bullish/Bearish ensemble (see below)
 - Single-ticker desk runs plus equity and FX batches
-- Daily / weekly / combined sentiment comparator in each report
+- Daily / weekly / combined sentiment comparator in each report, reconciled against the agent desk decision
 - Multi-agent lanes (market, news, fundamentals) on a local OpenAI-compatible LLM
 - Weekly brief and FX roll-up from digest JSON; cron-friendly scripts
 - Living backlog (`FUTURE_IDEAS.md`) for trend agents and cross-week memory
 
-**How it works.** An R helper refreshes sentiment caches for a ticker. Python resolves the environment, optionally skips refresh, runs the vendored TradingAgents graph, and writes markdown plus digests under `results/<ISO-week>/`. Batch and brief CLIs compose the weekly workflow. Output is research tooling for human review — not live trading.
+### Custom sentiment model
+
+The desk’s “bespoke” lane is **my own trained multi-timeframe sentiment model (R5)** — a **GBDT + RNN** ensemble in R, not an off-the-shelf FinBERT or cloud sentiment API.
+
+| | Verified detail |
+| --- | --- |
+| **What it predicts** | Bullish / Bearish pattern with a probability, on **daily** and **weekly** horizons, plus a **combined** view and an agreement label |
+| **Universe** | 54 equities (30 US + 24 UK); FX held out of this training universe |
+| **Features** | `ohlcv + smooth + cdl + lev` (feature groups held fixed when experimenting with labels) |
+| **Train cutoff** | 2024-11-11 (frozen live config `cfg_R5`) |
+| **How it was trained** | Local R pipeline on Mac minis — GBDT (xgboost) + RNN ensemble; full retrain/score runs take several hours. Weights live under `models/cfg_R5` on the training machine |
+| **Evaluation** | Experiment harnesses score direction quality and lag against the live R5 baseline and simple baselines; **no production accuracy/F1 numbers are committed in git**, so I do not invent any here |
+| **Desk plug-in** | Refresh exports a sentiment JSON → Python loads daily/weekly/combined → report section **Multi-Timeframe Sentiment Comparison** + **Reconciliation (Desk vs Bespoke Model)** with desk labels such as `ALIGNED_BULLISH` / `ALIGNED_BEARISH` / `CONFLICT` |
+
+Branch experiments (isolated dirs such as `cfg_BM_*`) retrain the **same** R5 stack with alternate label definitions only — they never overwrite live `cfg_R5`. Separately, a Kaizen **shadow** path can score news headlines with off-the-shelf `ProsusAI/finbert` into shadow digests only; that is **not** the custom model and is not fed to the LLM.
+
+```mermaid
+flowchart LR
+  subgraph Data
+    U[54 equities<br/>30 US + 24 UK]
+    F[Features<br/>ohlcv · smooth · cdl · lev]
+    L[Labels<br/>Bullish / Bearish<br/>daily + weekly]
+  end
+  subgraph Train["Training on Mac mini"]
+    GBDT[GBDT / xgboost]
+    RNN[RNN]
+    CFG[Frozen cfg_R5<br/>cutoff 2024-11-11]
+  end
+  subgraph Eval
+    H[Harness vs live R5<br/>+ simple baselines]
+    N[No public accuracy/F1<br/>numbers in git]
+  end
+  subgraph DeskLane["Desk sentiment lane"]
+    REF[refresh_ticker.R export]
+    SNAP[daily · weekly · combined JSON]
+    CMP[Multi-timeframe comparator]
+    REC[Reconcile vs agent desk]
+  end
+  U --> F --> L --> GBDT --> CFG
+  L --> RNN --> CFG
+  CFG --> H --> N
+  CFG --> REF --> SNAP --> CMP --> REC
+```
+
+**How it works.** An R helper refreshes the custom-model caches for a ticker. Python resolves the environment, optionally skips refresh, runs the vendored TradingAgents graph, and writes markdown plus digests under `results/<ISO-week>/`. Batch and brief CLIs compose the weekly workflow. Output is research tooling for human review — not live trading.
 
 ```mermaid
 flowchart LR
   subgraph Inputs
-    R[R sentiment caches]
+    R[Custom R5 sentiment caches]
     CFG[YAML watchlists]
   end
   subgraph Desk["Python trading desk"]
@@ -58,9 +103,9 @@ flowchart LR
   SHEET -.->|Paul approves| HUMAN[Human review]
 ```
 
-**Stack.** Python 3.10+, R, YAML config, vendored TradingAgents / LangGraph-style agents, local LLM (LM Studio / MLX).
+**Stack.** Python 3.10+, R (GBDT + RNN sentiment), YAML config, vendored TradingAgents / LangGraph-style agents, local LLM (LM Studio / MLX).
 
-**What Grok / Grok Build did.** Grok Build agents run experiments on branches against this desk. A `kaizen/` folder holds continuous-improvement notes. Recent history is a code-only desk snapshot with the agent graph wired to local models.
+**What Grok / Grok Build did.** Grok Build agents run experiments on branches against this desk (including Kaizen shadow experiments and isolated bigmove label retrains). A `kaizen/` folder holds continuous-improvement notes. The custom R5 weights themselves were trained in the local R pipeline on Mac minis.
 
 ![Sample weekly desk brief layout with dummy data only](assets/trading-desk-sample-brief.png)
 
